@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Send, RefreshCw, Key, AlertCircle, CheckCircle2, ShieldCheck, Sparkles, Terminal, Info } from 'lucide-react';
+import { Send, RefreshCw, Key, AlertCircle, CheckCircle2, ShieldCheck, Sparkles, Terminal, Info, Download } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useMood } from '../context/MoodContext';
 import { playSingingBowlTone } from '../utils/sound';
@@ -11,18 +11,44 @@ export default function LumiChat({ currentMood, userName }) {
 
   const effectiveName = userName || (user?.name ? user.name.split(' ')[0] : 'Friend');
   const effectiveMood = currentMood || (history && history.length > 0 ? history[0].mood : 'Thoughtful');
+  const chatStorageKey = user?.id ? `moodmate_chat_${user.id}` : 'moodmate_chat_guest';
 
-  const [messages, setMessages] = useState([
-    {
-      id: 1,
-      sender: 'lumi',
-      text: `Hi ${effectiveName}! 🌿 I'm Lumi, your personal emotional reset & intelligence companion powered by Google Gemini AI.
+  const defaultGreeting = {
+    id: 1,
+    sender: 'lumi',
+    text: `Hi ${effectiveName}! 🌿 I'm Lumi, your personal emotional reset & intelligence companion powered by Google Gemini AI.
 
 I'm here to support you with everything from **stress de-escalation & grounding** to **coding (C++, JS, Python)**, academic problem solving, and general knowledge.
 
-How can I help you today?`
+How can I help you today?`,
+    timestamp: Date.now()
+  };
+
+  const [messages, setMessages] = useState(() => {
+    try {
+      const saved = localStorage.getItem(chatStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to load chat history:', e);
     }
-  ]);
+    return [defaultGreeting];
+  });
+
+  // Persist chat history to localStorage
+  useEffect(() => {
+    try {
+      if (messages && messages.length > 0) {
+        localStorage.setItem(chatStorageKey, JSON.stringify(messages));
+      }
+    } catch (e) {
+      console.warn('Failed to save chat history:', e);
+    }
+  }, [messages, chatStorageKey]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [showKeyModal, setShowKeyModal] = useState(false);
@@ -240,16 +266,44 @@ How can I help you today?`
   };
 
   const handleResetChat = () => {
-    setMessages([
+    if (messages.length > 1 && !window.confirm('Clear conversation history with Lumi and start a fresh chat?')) {
+      return;
+    }
+    const freshGreeting = [
       {
         id: Date.now(),
         sender: 'lumi',
-        text: `Fresh slate! 🌿 How can I support you right now, ${effectiveName}? Feel free to ask me anything from stress relief to programming or general questions.`
+        text: `Fresh slate! 🌿 How can I support you right now, ${effectiveName}? Feel free to ask me anything from stress relief to programming or general questions.`,
+        timestamp: Date.now()
       }
-    ]);
+    ];
+    setMessages(freshGreeting);
+    try {
+      localStorage.setItem(chatStorageKey, JSON.stringify(freshGreeting));
+    } catch (e) {}
   };
 
-  const isKeyActive = !!(customKey || serverKeyStatus === 'configured');
+  const handleExportChat = () => {
+    if (!messages || messages.length <= 1) return;
+    const chatText = messages
+      .map((m) => {
+        const time = new Date(m.timestamp || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const sender = m.sender === 'user' ? (effectiveName || 'You') : 'Lumi 🌿';
+        return `[${time}] ${sender}:\n${m.text}\n`;
+      })
+      .join('\n---\n\n');
+
+    const header = `MoodMate — Lumi AI Chat History\nUser: ${effectiveName} | Mood Context: ${effectiveMood}\nExported on: ${new Date().toLocaleString()}\n=========================================\n\n`;
+    const blob = new Blob([header + chatText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `MoodMate_Lumi_Chat_${new Date().toISOString().split('T')[0]}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const isKeyActive = !!(customKey || serverKeyStatus === 'configured' || (import.meta.env && import.meta.env.VITE_GEMINI_API_KEY));
 
   return (
     <div className="flex flex-col h-[680px] bg-white dark:bg-darkbg-card rounded-3xl border border-sand-300 dark:border-darkbg-border shadow-soft overflow-hidden">
@@ -268,6 +322,11 @@ How can I help you today?`
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                 Gemini AI ({activeModel.replace('gemini-', '')})
               </span>
+              {messages.length > 1 && (
+                <span className="hidden md:inline text-[10px] bg-sand-200 dark:bg-darkbg-card text-stone-600 dark:text-sand-300 px-2 py-0.5 rounded-full font-medium">
+                  {messages.filter(m => m.sender === 'user').length} queries saved
+                </span>
+              )}
             </div>
             <p className="text-xs text-stone-500 dark:text-sand-400">
               Emotional Reset & Intelligence Companion • Multi-Turn Active
@@ -276,6 +335,18 @@ How can I help you today?`
         </div>
 
         <div className="flex items-center gap-2">
+          {/* Export Chat History Button */}
+          {messages.length > 1 && (
+            <button
+              onClick={handleExportChat}
+              className="text-xs text-stone-600 hover:text-stone-900 dark:text-sand-300 dark:hover:text-white flex items-center gap-1 px-2.5 py-1.5 rounded-xl hover:bg-sand-200 dark:hover:bg-darkbg-card border border-sand-300 dark:border-darkbg-border transition-colors shadow-2xs"
+              title="Download conversation history as text file"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Export</span>
+            </button>
+          )}
+
           {/* API Key Status / Configuration Button */}
           <button
             onClick={() => setShowKeyModal(true)}
@@ -296,7 +367,7 @@ How can I help you today?`
           <button
             onClick={handleResetChat}
             className="text-xs text-stone-500 hover:text-stone-800 dark:text-sand-400 dark:hover:text-white flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-sand-200 dark:hover:bg-darkbg-card transition-colors"
-            title="Reset conversation"
+            title="Clear and reset chat history"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Reset</span>
